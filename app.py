@@ -2,7 +2,7 @@ from flask import Flask, render_template, request, jsonify
 import os
 import re
 import json
-from collections import defaultdict
+from collections import defaultdict, Counter
 import string
 
 app = Flask(__name__)
@@ -27,6 +27,30 @@ STOP_WORDS = set([
     'were', 'said', 'did', 'having', 'may', 'should', 'am', 'being'
 ])
 
+# Language profiles (letter frequency patterns)
+LANGUAGE_PROFILES = {
+    'english': {
+        'e': 12.70, 't': 9.06, 'a': 8.17, 'o': 7.51, 'i': 6.97,
+        'n': 6.75, 's': 6.33, 'h': 6.09, 'r': 5.99, 'd': 4.25,
+        'l': 4.03, 'c': 2.78, 'u': 2.76, 'm': 2.41, 'w': 2.36
+    },
+    'french': {
+        'e': 14.72, 's': 7.90, 'a': 7.64, 'i': 7.46, 't': 7.24,
+        'n': 7.09, 'r': 6.55, 'u': 6.31, 'l': 5.46, 'o': 5.38,
+        'd': 3.67, 'c': 3.18, 'p': 3.03, 'm': 2.97, 'v': 1.83
+    },
+    'spanish': {
+        'e': 13.68, 'a': 12.53, 'o': 8.68, 's': 7.98, 'r': 6.87,
+        'n': 6.71, 'i': 6.25, 'd': 5.86, 'l': 4.97, 'c': 4.68,
+        't': 4.63, 'u': 3.93, 'm': 3.15, 'p': 2.51, 'b': 1.42
+    },
+    'german': {
+        'e': 17.40, 'n': 9.78, 'i': 7.55, 's': 7.27, 'r': 7.00,
+        'a': 6.51, 't': 6.15, 'd': 5.08, 'h': 4.76, 'u': 4.35,
+        'l': 3.44, 'c': 3.06, 'g': 3.01, 'm': 2.53, 'o': 2.51
+    }
+}
+
 class SimpleSearchEngine:
     def __init__(self):
         self.inverted_index = defaultdict(lambda: defaultdict(list))
@@ -45,6 +69,50 @@ class SimpleSearchEngine:
                 if len(stem) >= 3:
                     return stem
         return word
+    
+    def calculate_letter_frequency(self, text):
+        """Calculate letter frequency in text"""
+        # Only count letters, ignore case
+        letters_only = ''.join(c.lower() for c in text if c.isalpha())
+        
+        if not letters_only:
+            return {}
+        
+        # Count each letter
+        letter_counts = Counter(letters_only)
+        total_letters = len(letters_only)
+        
+        # Convert to percentages
+        frequency = {letter: (count / total_letters * 100) 
+                    for letter, count in letter_counts.items()}
+        
+        return dict(sorted(frequency.items(), key=lambda x: x[1], reverse=True))
+    
+    def detect_language(self, frequency):
+        """Detect language based on letter frequency"""
+        if not frequency:
+            return 'unknown', 0.0
+        
+        best_match = 'unknown'
+        best_score = float('inf')
+        
+        # Compare with each language profile
+        for lang, profile in LANGUAGE_PROFILES.items():
+            # Calculate difference score
+            score = 0
+            for letter in 'abcdefghijklmnopqrstuvwxyz':
+                text_freq = frequency.get(letter, 0)
+                profile_freq = profile.get(letter, 0)
+                score += abs(text_freq - profile_freq)
+            
+            if score < best_score:
+                best_score = score
+                best_match = lang
+        
+        # Calculate confidence (inverse of difference, normalized)
+        confidence = max(0, 100 - best_score)
+        
+        return best_match, round(confidence, 2)
     
     def preprocess_text(self, text):
         """Clean and tokenize text"""
@@ -73,12 +141,23 @@ class SimpleSearchEngine:
         """Index a single document"""
         try:
             with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-                lines = f.readlines()
+                content = f.read()
+                lines = content.split('\n')
+            
+            # Calculate letter frequency and detect language
+            letter_freq = self.calculate_letter_frequency(content)
+            detected_lang, confidence = self.detect_language(letter_freq)
+            
+            # Get top 10 most frequent letters
+            top_letters = dict(list(letter_freq.items())[:10])
             
             self.documents[doc_id] = {
                 'filepath': filepath,
                 'filename': os.path.basename(filepath),
-                'total_lines': len(lines)
+                'total_lines': len(lines),
+                'letter_frequency': top_letters,
+                'detected_language': detected_lang,
+                'language_confidence': confidence
             }
             
             for line_num, line in enumerate(lines, 1):
@@ -142,10 +221,14 @@ class SimpleSearchEngine:
                     unique_contexts.append(match)
                     seen_lines.add(match['line'])
             
+            doc_info = self.documents[doc_id]
             results.append({
-                'document': self.documents[doc_id]['filename'],
+                'document': doc_info['filename'],
                 'score': data['score'],
-                'total_lines': self.documents[doc_id]['total_lines'],
+                'total_lines': doc_info['total_lines'],
+                'detected_language': doc_info['detected_language'],
+                'language_confidence': doc_info['language_confidence'],
+                'letter_frequency': doc_info['letter_frequency'],
                 'matches': unique_contexts
             })
         
@@ -156,7 +239,15 @@ class SimpleSearchEngine:
         return {
             'total_documents': len(self.documents),
             'total_unique_words': len(self.inverted_index),
-            'documents': list(self.documents.keys())
+            'documents': [
+                {
+                    'filename': doc['filename'],
+                    'language': doc['detected_language'],
+                    'confidence': doc['language_confidence'],
+                    'top_letters': doc['letter_frequency']
+                }
+                for doc in self.documents.values()
+            ]
         }
 
 # Initialize search engine

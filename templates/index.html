@@ -71,6 +71,57 @@
             font-size: 18px;
         }
         
+        .documents-list {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        
+        .doc-item {
+            padding: 12px;
+            border-left: 3px solid #667eea;
+            background: #f7fafc;
+            margin-bottom: 10px;
+            border-radius: 4px;
+        }
+        
+        .doc-name {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 5px;
+        }
+        
+        .doc-language {
+            font-size: 13px;
+            color: #666;
+            margin-bottom: 5px;
+        }
+        
+        .language-badge {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 600;
+            margin-right: 5px;
+        }
+        
+        .lang-english { background: #c6f6d5; color: #22543d; }
+        .lang-french { background: #bee3f8; color: #2c5282; }
+        .lang-spanish { background: #feebc8; color: #7c2d12; }
+        .lang-german { background: #fed7d7; color: #742a2a; }
+        .lang-unknown { background: #e2e8f0; color: #4a5568; }
+        
+        .letter-freq {
+            font-size: 12px;
+            color: #666;
+            font-family: 'Courier New', monospace;
+        }
+        
         .search-section {
             background: white;
             padding: 30px;
@@ -127,6 +178,15 @@
         
         .btn-secondary:hover {
             background: #38a169;
+        }
+        
+        .btn-info {
+            background: #4299e1;
+            color: white;
+        }
+        
+        .btn-info:hover {
+            background: #3182ce;
         }
         
         .upload-section {
@@ -204,6 +264,51 @@
             font-weight: 600;
         }
         
+        .result-meta {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 10px;
+            flex-wrap: wrap;
+        }
+        
+        .meta-item {
+            font-size: 13px;
+            color: #666;
+        }
+        
+        .freq-chart {
+            display: flex;
+            gap: 5px;
+            margin-top: 8px;
+            flex-wrap: wrap;
+        }
+        
+        .freq-bar {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 3px;
+        }
+        
+        .freq-letter {
+            font-weight: 600;
+            font-size: 11px;
+            color: #667eea;
+        }
+        
+        .freq-value {
+            height: 40px;
+            width: 24px;
+            background: #667eea;
+            border-radius: 3px 3px 0 0;
+            position: relative;
+        }
+        
+        .freq-percent {
+            font-size: 9px;
+            color: #666;
+        }
+        
         .match-item {
             background: #f7fafc;
             padding: 12px;
@@ -258,7 +363,7 @@
     <div class="container">
         <div class="header">
             <h1>📚 Cloud Text Search Engine</h1>
-            <p class="subtitle">CSE 6332 Cloud Computing - Fall 2025</p>
+            <p class="subtitle">CSE 6332 Cloud Computing - Fall 2025 | With Language Detection & Letter Frequency Analysis</p>
         </div>
         
         <div class="stats-bar">
@@ -273,7 +378,13 @@
             <div class="actions">
                 <button class="btn btn-secondary" onclick="rebuildIndex()">🔄 Rebuild Index</button>
                 <button class="btn btn-secondary" onclick="toggleUpload()">📤 Upload Files</button>
+                <button class="btn btn-info" onclick="toggleDocsList()">📋 View Documents</button>
             </div>
+        </div>
+        
+        <div class="documents-list" id="docsList" style="display: none;">
+            <h3 style="margin-bottom: 15px;">Indexed Documents</h3>
+            <div id="docsContainer"></div>
         </div>
         
         <div class="search-section">
@@ -316,7 +427,43 @@
                 .then(data => {
                     document.getElementById('docCount').textContent = data.total_documents;
                     document.getElementById('wordCount').textContent = data.total_unique_words;
+                    updateDocsList(data.documents);
                 });
+        }
+        
+        function updateDocsList(documents) {
+            const container = document.getElementById('docsContainer');
+            if (!documents || documents.length === 0) {
+                container.innerHTML = '<p style="color: #666;">No documents indexed yet.</p>';
+                return;
+            }
+            
+            let html = '';
+            documents.forEach(doc => {
+                const langClass = `lang-${doc.language}`;
+                const topLetters = Object.entries(doc.top_letters)
+                    .slice(0, 5)
+                    .map(([letter, freq]) => `${letter}: ${freq.toFixed(1)}%`)
+                    .join(', ');
+                
+                html += `
+                    <div class="doc-item">
+                        <div class="doc-name">${doc.filename}</div>
+                        <div class="doc-language">
+                            <span class="language-badge ${langClass}">${doc.language.toUpperCase()}</span>
+                            <span style="font-size: 12px;">Confidence: ${doc.confidence.toFixed(1)}%</span>
+                        </div>
+                        <div class="letter-freq">Top letters: ${topLetters}</div>
+                    </div>
+                `;
+            });
+            
+            container.innerHTML = html;
+        }
+        
+        function toggleDocsList() {
+            const docsList = document.getElementById('docsList');
+            docsList.style.display = docsList.style.display === 'none' ? 'block' : 'none';
         }
         
         function toggleUpload() {
@@ -370,13 +517,42 @@
             let html = `<p style="margin-bottom: 20px; color: #666;">Found <strong>${data.total_results}</strong> matching documents for "<strong>${data.query}</strong>"</p>`;
             
             data.results.forEach((result, index) => {
+                const langClass = `lang-${result.detected_language}`;
+                
+                // Create frequency chart
+                let freqChart = '<div class="freq-chart">';
+                const maxFreq = Math.max(...Object.values(result.letter_frequency));
+                Object.entries(result.letter_frequency).slice(0, 10).forEach(([letter, freq]) => {
+                    const height = (freq / maxFreq * 40);
+                    freqChart += `
+                        <div class="freq-bar">
+                            <div class="freq-value" style="height: ${height}px;"></div>
+                            <div class="freq-letter">${letter}</div>
+                            <div class="freq-percent">${freq.toFixed(1)}%</div>
+                        </div>
+                    `;
+                });
+                freqChart += '</div>';
+                
                 html += `
                     <div class="result-card">
                         <div class="result-header">
                             <div class="result-title">${index + 1}. ${result.document}</div>
                             <div class="result-score">${result.score} matches</div>
                         </div>
-                        <p style="color: #666; font-size: 14px; margin-bottom: 10px;">Total lines: ${result.total_lines}</p>
+                        <div class="result-meta">
+                            <div class="meta-item">
+                                <span class="language-badge ${langClass}">${result.detected_language.toUpperCase()}</span>
+                                Confidence: ${result.language_confidence.toFixed(1)}%
+                            </div>
+                            <div class="meta-item">Total lines: ${result.total_lines}</div>
+                        </div>
+                        <details style="margin: 15px 0;">
+                            <summary style="cursor: pointer; color: #667eea; font-weight: 600; font-size: 14px;">
+                                📊 View Letter Frequency Analysis
+                            </summary>
+                            ${freqChart}
+                        </details>
                         <div>
                             ${result.matches.map(match => `
                                 <div class="match-item">
